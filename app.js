@@ -1,10 +1,11 @@
-var STORE={history:"smartride.history.v1",geo:"smartride.geocode.v1"};
+var STORE={history:"smartride.history.v1",geo:"smartride.geocode.v1",observations:"smartride.fare-observations.v1"};
 var currentRoute=null,lastGeoRequest=0;
 function $(s,r){return (r||document).querySelector(s)}
 function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
-function notify(m){var e=$("#toast");e.textContent=m;e.classList.add("show");clearTimeout(notify.t);notify.t=setTimeout(function(){e.classList.remove("show")},3500)}
+function notify(m){var e=$("#toast");e.textContent=m;e.classList.add("show");clearTimeout(notify.t);notify.t=setTimeout(function(){e.classList.remove("show")},3800)}
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function getHistory(){try{var x=JSON.parse(localStorage.getItem(STORE.history)||"[]");return Array.isArray(x)?x:[]}catch(e){return []}}
+function getObservations(){try{var x=JSON.parse(localStorage.getItem(STORE.observations)||"[]");return Array.isArray(x)?x:[]}catch(e){return []}}
 function renderHistory(){var h=getHistory();$("#history-panel").classList.toggle("hidden",!h.length);$("#history-list").innerHTML=h.map(function(x){return '<span class="history-item">'+esc(x.from)+' → '+esc(x.to)+' · '+esc(x.provider)+' · ₹'+esc(x.fare)+'</span>'}).join("")}
 function wait(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})}
 async function geocode(query){
@@ -19,6 +20,70 @@ async function geocode(query){
  var place={lat:Number(data[0].lat),lon:Number(data[0].lon)};
  cache[key]=place;try{localStorage.setItem(STORE.geo,JSON.stringify(cache))}catch(e){}
  return place;
+}
+function getHour(){return new Date().getHours()}
+function baselineFare(vehicle,distance,duration,city,hour){
+ var isHyd=/hyderabad|telangana/i.test(city||"");
+ if(!isHyd)return null;
+ if(vehicle==="auto"){
+  var autoFare=30+Math.max(0,distance-1.6)*14;
+  if(hour>=23||hour<5)autoFare*=1.5;
+  return{amount:autoFare,source:"Telangana notified auto-meter reference",margin:.32};
+ }
+ if(vehicle==="bike"){
+  return{amount:73*(duration/19),source:"Uber Hyderabad Bike public average used as a shared market anchor",margin:.38};
+ }
+ if(vehicle==="car"){
+  return{amount:286*(duration/35),source:"Uber Hyderabad Go public average used as a shared market anchor",margin:.38};
+ }
+ return null;
+}
+function median(values){
+ var sorted=values.slice().sort(function(a,b){return a-b});
+ if(!sorted.length)return 1;
+ var mid=Math.floor(sorted.length/2);
+ return sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2;
+}
+function calibration(provider,vehicle,city){
+ var c=(city||"").trim().toLowerCase();
+ var all=getObservations().filter(function(o){
+  return o.provider===provider&&o.vehicle===vehicle&&(o.city||"").trim().toLowerCase()===c;
+ }).slice(-60);
+ var ratios=all.map(function(o){return Number(o.multiplier)}).filter(function(v){return Number.isFinite(v)&&v>0});
+ var factor=ratios.length?median(ratios):1;
+ var mad=ratios.length?median(ratios.map(function(v){return Math.abs(v-factor)})):0;
+ var minimumMargin=ratios.length>=15?.14:ratios.length>=8?.18:ratios.length>=3?.24:ratios.length?.30:.38;
+ var spread=ratios.length?Math.min(.42,1.4826*mad/Math.max(.1,factor)):0;
+ return{count:all.length,factor:factor,margin:Math.max(minimumMargin,spread)};
+}
+function predictionFor(provider,vehicle,city,route){
+ var base=baselineFare(vehicle,route.distance_km,route.duration_minutes,city,getHour());
+ var learned=calibration(provider,vehicle,city);
+ var anchor=base?base.amount:0;
+ if(!base){
+  var obs=getObservations().filter(function(o){return o.provider===provider&&o.vehicle===vehicle&&(o.city||"").trim().toLowerCase()===(city||"").trim().toLowerCase()&&Number(o.amount)>0;});
+  if(!obs.length)return null;
+  var perKm=median(obs.map(function(o){return Number(o.amount)/Math.max(.5,Number(o.distance_km))}));
+  var perMin=median(obs.map(function(o){return Number(o.amount)/Math.max(1,Number(o.duration_minutes))}));
+  anchor=(perKm*route.distance_km*.5)+(perMin*route.duration_minutes*.5);
+  base={source:"Your saved local observations",margin:.30};
+ }
+ var mid=anchor*learned.factor;
+ var margin=Math.max(base.margin,learned.margin);
+ var low=Math.max(1,Math.round(mid*(1-margin)));
+ var high=Math.max(low,Math.ceil(mid*(1+margin)));
+ var confidence=learned.count===0?"Public reference only · low confidence":learned.count<3?learned.count+" local quote(s) · very low confidence":learned.count<8?learned.count+" local quotes · learning":learned.count<15?learned.count+" local quotes · improving":learned.count+" local quotes · calibrated on this browser";
+ return{low:low,high:high,mid:Math.round(mid),factor:learned.factor,count:learned.count,confidence:confidence,source:base.source,margin:margin};
+}
+function renderPredictions(){
+ if(!currentRoute)return;
+ var city=$("#city").value.trim(),vehicle=$("#vehicle-class").value;
+ $$(".ride-entry").forEach(function(card){
+  var p=predictionFor(card.dataset.provider,vehicle,city,currentRoute),value=$(".prediction-value",card),confidence=$(".prediction-confidence",card);
+  if(!p){value.textContent="Not enough local data";confidence.textContent="Add a verified quote to start this city/category model.";return}
+  value.textContent="₹"+p.low+"–₹"+p.high;
+  confidence.textContent=(p.count?"Provider calibrated · ":"Shared reference · ")+p.confidence;
+ });
 }
 async function calculateRoute(){
  var from=$("#pickup").value.trim(),to=$("#destination").value.trim();
@@ -35,58 +100,94 @@ async function calculateRoute(){
   $$(".duration-input").forEach(function(input){input.value=mins});
   $("#route-status").textContent=km+" km road distance · about "+mins+" min estimated driving time";
   $("#route-status").classList.add("route-ready");
-  notify("Route calculated. Enter the fares and pickup ETAs shown by the providers.");
- }finally{$("#route-button").disabled=false;$("#route-button").textContent="↗ Calculate real route"}
+  renderPredictions();
+  notify("Route calculated. Fare prediction ranges are ready below.");
+ }finally{$("#route-button").disabled=false;$("#route-button").textContent="↗ Calculate route & estimate fares"}
 }
-function readRides(){
- if(!currentRoute)throw Error("Calculate the route before comparing quotes.");
+function saveVerifiedObservations(){
+ if(!$("#save-observations").checked)return 0;
+ var vehicle=$("#vehicle-class").value,city=$("#city").value.trim(),hour=getHour(),stored=getObservations(),added=0;
+ $$(".ride-entry").forEach(function(card){
+  var fare=Number($(".fare-input",card).value);
+  if(!(fare>0))return;
+  var base=baselineFare(vehicle,currentRoute.distance_km,currentRoute.duration_minutes,city,hour);
+  var ratio=base&&base.amount>0?fare/base.amount:null;
+  stored.push({provider:card.dataset.provider,vehicle:vehicle,city:city,amount:fare,distance_km:currentRoute.distance_km,duration_minutes:currentRoute.duration_minutes,hour:hour,multiplier:ratio,created_at:Date.now()});
+  added++;
+ });
+ if(added)localStorage.setItem(STORE.observations,JSON.stringify(stored.slice(-500)));
+ return added;
+}
+function buildOptions(){
+ if(!currentRoute)throw Error("Calculate the route before estimating fares.");
+ var vehicle=$("#vehicle-class").value,city=$("#city").value.trim();
  return $$(".ride-entry").map(function(card,i){
-  var fare=$(".fare-input",card).value,eta=$(".pickup-input",card).value,type=$(".type-input",card).value.trim();
-  if(!fare&&!eta&&!type)return null;
-  if(!(Number(fare)>0)||eta===""||!(Number(eta)>=0))throw Error("Enter a valid fare and pickup ETA for "+card.dataset.provider+".");
-  return{id:"ride-"+i,provider:card.dataset.provider,fare:Number(fare),pickup_eta_minutes:Number(eta),trip_duration_minutes:currentRoute.duration_minutes,ride_type:type||"Not specified"};
+  var predicted=predictionFor(card.dataset.provider,vehicle,city,currentRoute);
+  var observed=Number($(".fare-input",card).value);
+  var etaText=$(".pickup-input",card).value;
+  if(!predicted&&!(observed>0))return null;
+  var price=observed>0?observed:(predicted?predicted.mid:null);
+  if(!(price>0))return null;
+  return{id:"ride-"+i,provider:card.dataset.provider,vehicle:vehicle,city:city,fare:price,predicted:predicted,observedFare:observed>0?observed:null,pickup_eta_minutes:etaText===""?null:Number(etaText),trip_duration_minutes:currentRoute.duration_minutes,ride_type:vehicle};
  }).filter(Boolean);
 }
 function localRank(rides,priority,budget){
- var fares=rides.map(function(r){return r.fare}),etas=rides.map(function(r){return r.pickup_eta_minutes});
- var minFare=Math.min.apply(null,fares),maxFare=Math.max.apply(null,fares),minEta=Math.min.apply(null,etas),maxEta=Math.max.apply(null,etas);
- var weights=priority==="cheapest"?{fare:.85,eta:.15}:priority==="fastest"?{fare:.2,eta:.8}:{fare:.65,eta:.35};
+ var fares=rides.map(function(r){return r.fare}),etas=rides.filter(function(r){return r.pickup_eta_minutes!==null}).map(function(r){return r.pickup_eta_minutes});
+ var minFare=Math.min.apply(null,fares),maxFare=Math.max.apply(null,fares),minEta=etas.length?Math.min.apply(null,etas):0,maxEta=etas.length?Math.max.apply(null,etas):0;
+ var useEta=etas.length>=2&&priority!=="cheapest";
+ var weights=priority==="cheapest"?{fare:1,eta:0}:priority==="fastest"?(useEta?{fare:.2,eta:.8}:{fare:1,eta:0}):(useEta?{fare:.65,eta:.35}:{fare:1,eta:0});
  var ranked=rides.map(function(r){
   var fareScore=maxFare===minFare?1:1-(r.fare-minFare)/(maxFare-minFare);
-  var etaScore=maxEta===minEta?1:1-(r.pickup_eta_minutes-minEta)/(maxEta-minEta);
-  var budgetPenalty=(budget&&r.fare>budget)?0.35:0;
-  var score=weights.fare*fareScore+weights.eta*etaScore-budgetPenalty;
-  return Object.assign({},r,{score:score,fareScore:fareScore,etaScore:etaScore,overBudget:!!(budget&&r.fare>budget)});
+  var etaScore=!useEta||r.pickup_eta_minutes===null?0:(maxEta===minEta?1:1-(r.pickup_eta_minutes-minEta)/(maxEta-minEta));
+  var penalty=(budget&&r.fare>budget)?0.35:0;
+  return Object.assign({},r,{score:weights.fare*fareScore+weights.eta*etaScore-penalty,overBudget:!!(budget&&r.fare>budget)});
  }).sort(function(a,b){return b.score-a.score});
- var best=ranked[0],reasons=["Fare: ₹"+best.fare,best.pickup_eta_minutes+" min pickup ETA",best.overBudget?"Above your ₹"+budget+" budget":"Within your budget"];
- if(priority==="fastest")reasons[0]="Pickup time is weighted most heavily";
- return{recommended_ride_id:best.id,ranked:ranked,summary:best.provider+" ranks highest for your "+(priority==="fastest"?"fastest pickup":priority==="cheapest"?"lowest-cost":"best-value")+" preference based on the quotes entered.",reasons:reasons};
+ var best=ranked[0],reasons=["Price used: ₹"+best.fare,best.pickup_eta_minutes===null?"Pickup ETA not supplied":best.pickup_eta_minutes+" min pickup ETA",best.overBudget?"Above your ₹"+budget+" budget":"Within your budget"];
+ return{ranked:ranked,best:best,usedEta:useEta,reasons:reasons};
 }
 function showResult(result,payload){
- var winner=payload.rides.filter(function(r){return r.id===result.recommended_ride_id})[0]||payload.rides[0];
+ var winner=result.best;
  var rows=result.ranked.map(function(r,index){
-  return '<tr class="'+(r.id===winner.id?"best-row":"")+'"><td>'+(index+1)+'</td><td>'+esc(r.provider)+(r.id===winner.id?" ★":"")+'</td><td>₹'+r.fare+'</td><td>'+r.pickup_eta_minutes+' min</td><td>'+r.trip_duration_minutes+' min</td><td>'+esc(r.ride_type)+'</td></tr>';
+  var range=r.predicted?"₹"+r.predicted.low+"–₹"+r.predicted.high:"Not available";
+  var source=r.observedFare?"App quote entered":r.predicted?(r.predicted.count?"Locally calibrated":"Public reference"):"App quote";
+  var confidence=r.predicted?r.predicted.confidence:"No model range";
+  return '<tr class="'+(r.id===winner.id?"best-row":"")+'"><td>'+(index+1)+'</td><td>'+esc(r.provider)+(r.id===winner.id?" ★":"")+'</td><td>'+range+'</td><td>₹'+r.fare+'</td><td>'+(r.pickup_eta_minutes===null?"—":r.pickup_eta_minutes+" min")+'</td><td>'+esc(source)+'</td><td>'+esc(confidence)+'</td></tr>';
  }).join("");
  var reasons=result.reasons.map(function(x){return '<span class="reason-chip">'+esc(x)+'</span>'}).join("");
- $("#result-source").textContent="SMART RIDE DECISION ENGINE";
- $("#recommendation-card").innerHTML='<article class="recommendation-card"><small>SMART PICK · LOCAL SCORE</small><h3>'+esc(winner.provider)+' · ₹'+winner.fare+'</h3><p>'+esc(result.summary)+'</p>'+reasons+'</article><div class="table-wrap"><table class="comparison-table"><thead><tr><th>RANK</th><th>PROVIDER</th><th>FARE</th><th>PICKUP ETA</th><th>ROUTE TIME</th><th>RIDE TYPE</th></tr></thead><tbody>'+rows+'</tbody></table></div><p class="disclaimer">Decision based only on the fares and pickup ETAs entered here. SmartRide does not sign in to provider accounts or read their private screens. Route time is a general OpenStreetMap/OSRM estimate, not live traffic or a provider ETA. Verify availability and final price with the provider.</p><p class="disclaimer">Location and route services: © OpenStreetMap contributors; routing by OSRM.</p>';
+ var warnings=result.usedEta?"Pickup ETAs were supplied for multiple providers; both fare and pickup time affect ranking.":"Pickup ETA data is missing or incomplete, so ranking is price-led.";
+ $("#result-source").textContent="SMART RIDE FARE INTELLIGENCE";
+ $("#recommendation-card").innerHTML='<article class="recommendation-card"><small>TOP MATCH · LOCAL FARE MODEL</small><h3>'+esc(winner.provider)+' · ₹'+winner.fare+'</h3><p>'+esc(result.usedEta?"Price and pickup ETA were considered.":"Pickup times were not available for a full time comparison.")+'</p>'+reasons+'</article><div class="table-wrap"><table class="comparison-table"><thead><tr><th>RANK</th><th>PROVIDER</th><th>PREDICTED RANGE</th><th>PRICE USED</th><th>PICKUP ETA</th><th>BASIS</th><th>CONFIDENCE</th></tr></thead><tbody>'+rows+'</tbody></table></div><p class="disclaimer">'+esc(warnings)+'</p><p class="disclaimer">Predictions are not live app quotes. Bike and car starting anchors use published Uber Hyderabad averages as broad market references, not Ola/Rapido tariffs. Auto uses the Telangana notified meter tariff as a reference, not a guaranteed app fare. Provider multipliers improve only from verified quotes saved on this browser.</p><p class="disclaimer">Route time is a generic OpenStreetMap/OSRM estimate, not live traffic or provider ETA. Confirm the displayed fare and ride availability with the provider.</p>';
  $("#results-section").classList.remove("hidden");
- localStorage.setItem(STORE.history,JSON.stringify([{from:payload.pickup,to:payload.destination,provider:winner.provider,fare:winner.fare}].concat(getHistory()).slice(0,8)));
+ localStorage.setItem(STORE.history,JSON.stringify([{from:payload.pickup,to:payload.destination,provider:winner.provider,fare:winner.observedFare||winner.fare}].concat(getHistory()).slice(0,8)));
  renderHistory();$("#results-section").scrollIntoView({behavior:"smooth",block:"start"});
 }
 $("#route-button").addEventListener("click",async function(){try{await calculateRoute()}catch(err){$("#route-status").textContent=err.message;notify(err.message)}});
+$("#vehicle-class").addEventListener("change",renderPredictions);
+$("#city").addEventListener("change",renderPredictions);
 $("#compare-form").addEventListener("submit",function(e){
- e.preventDefault();var rides;
- try{rides=readRides()}catch(err){notify(err.message);return}
- if(!rides.length){notify("Enter at least one provider fare and pickup ETA.");return}
- var payload={pickup:$("#pickup").value.trim(),destination:$("#destination").value.trim(),budget:$("#budget").value?Number($("#budget").value):null,priority:$("#priority").value,route:currentRoute,rides:rides};
- var btn=$("#compare-button");btn.disabled=true;btn.textContent="Comparing quotes…";
- try{showResult(localRank(rides,payload.priority,payload.budget),payload);notify("SmartRide comparison ready.")}catch(err){notify(err.message||"Could not compare quotes.")}finally{btn.disabled=false;btn.textContent="Find my best ride";}
+ e.preventDefault();
+ if(!currentRoute){notify("Calculate the route first.");return;}
+ var added=saveVerifiedObservations();
+ renderPredictions();
+ var rides;
+ try{rides=buildOptions()}catch(err){notify(err.message);return;}
+ if(!rides.length){notify("No estimates available yet. Enter at least one verified app fare to start.");return;}
+ var payload={pickup:$("#pickup").value.trim(),destination:$("#destination").value.trim(),route:currentRoute,rides:rides,priority:$("#priority").value,budget:$("#budget").value?Number($("#budget").value):null};
+ var btn=$("#compare-button");btn.disabled=true;btn.textContent="Scoring fare estimates…";
+ try{
+  var result=localRank(rides,payload.priority,payload.budget);
+  showResult(result,payload);
+  notify(added?added+" verified quote(s) saved to improve this browser's model.":"SmartRide comparison ready.");
+ }catch(err){notify(err.message||"Could not compare estimates.");}
+ finally{btn.disabled=false;btn.textContent="Compare predicted fares";}
 });
-$("#clear-history").addEventListener("click",function(){localStorage.removeItem(STORE.history);renderHistory();notify("Local history cleared.")});
+$("#clear-history").addEventListener("click",function(){localStorage.removeItem(STORE.history);renderHistory();notify("Comparison history cleared.")});
+$("#clear-learned-data").addEventListener("click",function(){localStorage.removeItem(STORE.observations);renderPredictions();notify("Saved fare calibration data cleared.")});
 ["#pickup","#destination"].forEach(function(selector){$(selector).addEventListener("change",function(){
  currentRoute=null;$$(".duration-input").forEach(function(input){input.value=""});
  $("#route-status").textContent="Locations changed. Calculate the route again.";
  $("#route-status").classList.remove("route-ready");
-});});
+ $$(".prediction-value").forEach(function(el){el.textContent="Calculate route first"});
+ $$(".prediction-confidence").forEach(function(el){el.textContent="Waiting for route"});
+ });});
 renderHistory();

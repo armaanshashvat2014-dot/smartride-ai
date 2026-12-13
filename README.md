@@ -1,41 +1,39 @@
 # SmartRide AI
 
-A static ride-quote comparison app hosted on GitHub Pages.
+A static, local-first fare prediction and comparison app.
 
-## Current version
+## Fare prediction engine
 
-- Enter pickup and destination.
-- Calculate a general road route using OpenStreetMap geocoding and OSRM routing.
-- Enter fares and pickup ETAs checked by an eligible account holder in the provider apps.
-- Rank the entered quotes locally using a transparent scoring model.
-- Save recent comparisons and cached location lookups in browser localStorage.
-- No AI API key, Settings panel, account sign-in, Firebase, or database.
+The app uses three transparent layers:
 
-## What it cannot do
+1. **Published Hyderabad reference anchors**
+   - Auto: Telangana's notified auto meter tariff is ₹30 for the first 1.6 km and ₹14 for each subsequent kilometre. The night tariff is 1.5× between 11 PM and 5 AM. This is a meter reference, not an app fare guarantee.
+   - Bike: Uber's published Hyderabad average is ₹73 for a 19-minute Uber Bike ride. SmartRide uses it only as a broad market anchor.
+   - Car: Uber's published Hyderabad average is ₹286 for a 35-minute Uber Go ride. SmartRide uses it only as a broad market anchor.
 
-SmartRide cannot sign in to Uber, Ola, or Rapido accounts, inspect private account screens, or automatically read fares from other apps. Provider deep links are not equivalent to account-data APIs. Uber's official documentation says deep links do not fetch fare estimates; estimate access requires an API integration. Ola's documented deep links are intended for approved affiliates and include partner attribution parameters. No public Rapido consumer fare-estimate API is documented in this app.
+2. **Provider calibration from verified observations**
+   - When the user ticks the calibration checkbox, entered app fares are stored locally with provider, category, city, route distance, estimated route duration and timestamp.
+   - The model computes a robust median correction multiplier for each provider/category/city using saved observations.
+   - Estimate ranges widen or narrow based on the observed spread and sample count.
 
-Do not store provider passwords, OTPs, session cookies, or account tokens in SmartRide. Use provider apps directly and have an eligible adult account holder check and enter quotes. Rapido's customer terms state that account registration requires the user to be 18 or older.
+3. **Decision scoring**
+   - Balanced preference uses fare and pickup ETA when at least two provider ETAs are supplied.
+   - Cheapest prioritizes price.
+   - Fastest pickup prioritizes pickup ETA when enough ETAs are supplied; otherwise the app clearly falls back to price-led ranking.
+   - Budget overruns receive a ranking penalty.
 
-## Route services
+## Important limitations
 
-The app uses user-triggered OpenStreetMap Nominatim searches and the public OSRM demo routing service. Route time is a generic driving estimate, not live traffic or a provider pickup ETA. The public services are rate-limited / best-effort and are not a production SLA. For a public launch, use a properly licensed and managed routing service.
+- Predictions are **not live provider quotes**. Uber's published average anchors are not Ola or Rapido price cards. Ola states that fares may include base, distance, ride-time, peak pricing, platform fees and other charges. Rapido says its estimates take distance, time and vehicle category into account. Dynamic pricing and discounts mean an exact app price cannot be inferred from a route alone.
+- Provider-specific accuracy depends on verified observations. Before enough quotes are saved, estimates are low-confidence shared references. Outside Hyderabad, no public reference seed is used; local observations are required.
+- Calibration data is stored only in the current browser's localStorage. It is not shared between users or devices. A shared model would need a consent-based backend and data-quality controls.
+- SmartRide does not sign in to provider accounts, read private account screens, scrape other apps, or book rides.
+- Route duration is a generic OpenStreetMap/OSRM driving estimate, not live traffic or provider pickup ETA.
 
-Attribution: © OpenStreetMap contributors; routing by OSRM.
-
-## Decision scoring
-
-The local decision engine compares only the entered fare and pickup ETA:
-- Balanced: 65% fare, 35% pickup ETA.
-- Cheapest: 85% fare, 15% pickup ETA.
-- Fastest pickup: 20% fare, 80% pickup ETA.
-- A quote above the optional budget receives a score penalty.
-
-Because the OpenStreetMap route-time estimate is shared across the providers, it is shown for context and is not used to rank one provider above another.
-
-## Local data
+## Local storage
 
 - `smartride.history.v1`: recent comparisons.
 - `smartride.geocode.v1`: cached location coordinates.
+- `smartride.fare-observations.v1`: verified fare calibration observations (provider, category, city, fare and route metrics only; no pickup/destination names).
 
-The old browser AI key and endpoint settings have been removed from the app code. The GitHub Actions secret `SMART_RIDE_AI_KEY`, if still present, is not used by GitHub Pages; remove it manually from repository Settings → Secrets and variables → Actions when convenient.
+The old AI key and Settings panel have been removed. The GitHub Actions secret `SMART_RIDE_AI_KEY` is not used by GitHub Pages and may be deleted manually from repository Settings → Secrets and variables → Actions.
