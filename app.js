@@ -52,7 +52,7 @@ function calibration(provider,vehicle,city){
  var ratios=all.map(function(o){return Number(o.multiplier)}).filter(function(v){return Number.isFinite(v)&&v>0});
  var factor=ratios.length?median(ratios):1;
  var mad=ratios.length?median(ratios.map(function(v){return Math.abs(v-factor)})):0;
- var minimumMargin=ratios.length>=15?.14:ratios.length>=8?.18:ratios.length>=3?.24:ratios.length?.30:.38;
+ var minimumMargin=.38;if(ratios.length>=15)minimumMargin=.14;else if(ratios.length>=8)minimumMargin=.18;else if(ratios.length>=3)minimumMargin=.24;else if(ratios.length>0)minimumMargin=.30;
  var spread=ratios.length?Math.min(.42,1.4826*mad/Math.max(.1,factor)):0;
  return{count:all.length,factor:factor,margin:Math.max(minimumMargin,spread)};
 }
@@ -134,7 +134,7 @@ function buildOptions(){
 function localRank(rides,priority,budget){
  var fares=rides.map(function(r){return r.fare}),etas=rides.filter(function(r){return r.pickup_eta_minutes!==null}).map(function(r){return r.pickup_eta_minutes});
  var minFare=Math.min.apply(null,fares),maxFare=Math.max.apply(null,fares),minEta=etas.length?Math.min.apply(null,etas):0,maxEta=etas.length?Math.max.apply(null,etas):0;
- var useEta=etas.length>=2&&priority!=="cheapest";
+ var useEta=etas.length===rides.length&&rides.length>=2&&priority!=="cheapest";
  var weights=priority==="cheapest"?{fare:1,eta:0}:priority==="fastest"?(useEta?{fare:.2,eta:.8}:{fare:1,eta:0}):(useEta?{fare:.65,eta:.35}:{fare:1,eta:0});
  var ranked=rides.map(function(r){
   var fareScore=maxFare===minFare?1:1-(r.fare-minFare)/(maxFare-minFare);

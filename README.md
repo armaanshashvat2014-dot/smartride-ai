@@ -22,7 +22,7 @@ The app uses three transparent layers:
    - Fastest pickup prioritizes pickup ETA when enough ETAs are supplied; otherwise the app clearly falls back to price-led ranking.
    - Budget overruns receive a ranking penalty.
 
-## Important limitations
+## Public reference sources\n\n- [Uber Hyderabad Bike average](https://www.uber.com/in/en/r/cities/taxi/moto-taxi/hyderabad-telangana-in/): ₹73 for an average 19-minute ride, as stated on the provider page.\n- [Uber Hyderabad Go average](https://www.uber.com/in/en/r/cities/taxi/hyderabad-telangana-in/): ₹286 for an average 35-minute ride, as stated on the provider page.\n- [Telangana Gazette, G.O. Ms. No. 46 (2 October 2026)](https://egazette.servantsofknowledge.in/details/in.gazette.telangana.2026-10-03.1792738317626/pdf/): notified auto-meter fare reference.\n- [Ola fare breakup](https://help.olacabs.com/support/dreport/205686842): explains base, distance, ride-time, peak and additional charges.\n- [Rapido Hyderabad](https://rapido.bike/Hyderabad/main-page): states that estimates depend on distance, time and vehicle option.\n\n## Important limitations
 
 - Predictions are **not live provider quotes**. Uber's published average anchors are not Ola or Rapido price cards. Ola states that fares may include base, distance, ride-time, peak pricing, platform fees and other charges. Rapido says its estimates take distance, time and vehicle category into account. Dynamic pricing and discounts mean an exact app price cannot be inferred from a route alone.
 - Provider-specific accuracy depends on verified observations. Before enough quotes are saved, estimates are low-confidence shared references. Outside Hyderabad, no public reference seed is used; local observations are required.
