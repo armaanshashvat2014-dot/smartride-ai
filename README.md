@@ -37,3 +37,18 @@ The app uses three transparent layers:
 - `smartride.fare-observations.v1`: verified fare calibration observations (provider, category, city, fare and route metrics only; no pickup/destination names).
 
 The old AI key and Settings panel have been removed. The GitHub Actions secret `SMART_RIDE_AI_KEY` is not used by GitHub Pages and may be deleted manually from repository Settings → Secrets and variables → Actions.
+
+
+## Community fare confirmations
+
+The comparison table includes a **“I confirmed the amount and it is correct”** action for fares entered as actual provider-app quotes. Other visitors can see the aggregate number of confirmations for a matching provider, city, vehicle category, fare, and approximate trip length/time. These are anonymous community self-reports—not provider verification and not proof that a fare is accurate. They are not automatically fed into the model or counted toward the 95% accuracy target.
+
+The shared counter uses the optional Google Apps Script endpoint in `backend/google-apps-script/Code.gs`. This avoids Firebase and paid hosting, but it needs a one-time owner setup:
+
+1. Open [Google Apps Script](https://script.google.com/) and create a project.
+2. Copy `backend/google-apps-script/Code.gs` into the editor.
+3. Run `setup()` once and approve the requested Google Sheets permission. This creates a private spreadsheet in the owner's Drive.
+4. Choose **Deploy → New deployment → Web app**. Set **Execute as: Me** and **Who has access: Anyone**, then deploy.
+5. Copy the web-app URL ending in `/exec` and set `COMMUNITY_API_URL` near the top of `app.js` to that URL.
+
+Until the endpoint URL is configured, the button is visible but disabled and clearly says that shared confirmations need setup. The service stores no pickup/destination names, account details, or user names. It stores only one-way hashes of a random browser token to prevent repeat confirmations from that browser. Anonymous public submissions can still be manipulated, so the counter must remain a community signal—not a source of verified training labels.

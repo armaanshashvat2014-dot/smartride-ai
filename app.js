@@ -1,4 +1,5 @@
-var STORE={history:"smartride.history.v1",geo:"smartride.geocode.v1",observations:"smartride.fare-observations.v1"};
+var STORE={history:"smartride.history.v1",geo:"smartride.geocode.v1",observations:"smartride.fare-observations.v1",communityClient:"smartride.community-client.v1"};
+var COMMUNITY_API_URL=""; // Set this to the deployed Google Apps Script web-app URL to enable cross-user confirmations.
 var currentRoute=null,lastGeoRequest=0;
 function $(s,r){return (r||document).querySelector(s)}
 function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
@@ -145,19 +146,83 @@ function localRank(rides,priority,budget){
  var best=ranked[0],reasons=["Price used: ₹"+best.fare,best.pickup_eta_minutes===null?"Pickup ETA not supplied":best.pickup_eta_minutes+" min pickup ETA",best.overBudget?"Above your ₹"+budget+" budget":"Within your budget"];
  return{ranked:ranked,best:best,usedEta:useEta,reasons:reasons};
 }
+
+function communityClientToken(){
+ var token="";
+ try{token=localStorage.getItem(STORE.communityClient)||""}catch(e){}
+ if(!token){
+  token=window.crypto&&typeof window.crypto.randomUUID==="function"?window.crypto.randomUUID():"sr-"+Date.now()+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2);
+  try{localStorage.setItem(STORE.communityClient,token)}catch(e){}
+ }
+ return token;
+}
+function communityRequest(params){
+ return new Promise(function(resolve,reject){
+  if(!COMMUNITY_API_URL){reject(Error("Shared confirmations are not connected yet."));return;}
+  var callback="__smartride_"+Date.now()+"_"+Math.floor(Math.random()*1000000);
+  var query=Object.assign({},params,{callback:callback});
+  var url=COMMUNITY_API_URL+(COMMUNITY_API_URL.indexOf("?")===-1?"?":"&")+Object.keys(query).map(function(key){return encodeURIComponent(key)+"="+encodeURIComponent(query[key]==null?"":String(query[key]))}).join("&");
+  var script=document.createElement("script"),timer,finished=false;
+  function cleanup(){
+   if(finished)return;finished=true;clearTimeout(timer);
+   try{delete window[callback]}catch(e){window[callback]=undefined}
+   if(script.parentNode)script.parentNode.removeChild(script);
+  }
+  window[callback]=function(data){cleanup();resolve(data)};
+  script.onerror=function(){cleanup();reject(Error("Could not reach the community confirmation service."))};
+  timer=setTimeout(function(){cleanup();reject(Error("Community confirmation request timed out."))},15000);
+  script.src=url;document.head.appendChild(script);
+ });
+}
+function communityCountLabel(count){
+ return count+" "+(count===1?"person has":"people have")+" confirmed a matching quote";
+}
+function initCommunityConfirmations(){
+ $(".community-confirm").forEach(function(button){
+  var status=$(".community-count",button.parentNode),quote;
+  try{quote=JSON.parse(button.getAttribute("data-quote")||"{}")}catch(e){button.disabled=true;status.textContent="Confirmation details unavailable";return;}
+  if(!COMMUNITY_API_URL){button.disabled=true;status.textContent="Shared counter needs one-time setup";return;}
+  button.disabled=true;status.textContent="Checking shared confirmations…";
+  communityRequest(Object.assign({action:"count",token:communityClientToken()},quote)).then(function(data){
+   if(!data||!data.ok)throw Error(data&&data.error||"Could not load confirmations.");
+   status.textContent=communityCountLabel(Number(data.count)||0)+(data.alreadyConfirmed?" · You confirmed this":"");
+   if(data.alreadyConfirmed){button.textContent="✓ Already confirmed";button.disabled=true;}
+   else button.disabled=false;
+  }).catch(function(){
+   status.textContent="Community count unavailable";
+   button.disabled=false;
+  });
+  button.addEventListener("click",function(){
+   if(button.disabled)return;
+   button.disabled=true;status.textContent="Saving your confirmation…";
+   communityRequest(Object.assign({action:"confirm",token:communityClientToken()},quote)).then(function(data){
+    if(!data||!data.ok)throw Error(data&&data.error||"Confirmation could not be saved.");
+    status.textContent=communityCountLabel(Number(data.count)||0)+(data.alreadyConfirmed?" · You confirmed this":" · Thanks for confirming!");
+    button.textContent=data.alreadyConfirmed?"✓ Already confirmed":"✓ Confirmed by you";
+    button.disabled=true;
+   }).catch(function(error){
+    status.textContent=error.message||"Could not save confirmation.";
+    button.disabled=false;
+   });
+  });
+ });
+}
+
 function showResult(result,payload){
  var winner=result.best;
  var rows=result.ranked.map(function(r,index){
   var range=r.predicted?"₹"+r.predicted.low+"–₹"+r.predicted.high:"Not available";
   var source=r.observedFare?"App quote entered":r.predicted?(r.predicted.count?"Locally calibrated":"Public reference"):"App quote";
   var confidence=r.predicted?r.predicted.confidence:"No model range";
-  return '<tr class="'+(r.id===winner.id?"best-row":"")+'"><td>'+(index+1)+'</td><td>'+esc(r.provider)+(r.id===winner.id?" ★":"")+'</td><td>'+range+'</td><td>₹'+r.fare+'</td><td>'+(r.pickup_eta_minutes===null?"—":r.pickup_eta_minutes+" min")+'</td><td>'+esc(source)+'</td><td>'+esc(confidence)+'</td></tr>';
+  var community=r.observedFare?'<div class="community-confirmation"><span class="community-count">Checking shared confirmations…</span><button type="button" class="community-confirm" data-quote="'+esc(JSON.stringify({provider:r.provider,vehicle:r.vehicle,city:r.city,amount:r.observedFare,distance_km:payload.route.distance_km,duration_minutes:r.trip_duration_minutes}))+'">I confirmed the amount and it is correct</button><small>Only confirm after checking the fare in the provider app.</small></div>':'<span class="community-empty">Enter and check an actual app fare to confirm it.</span>';
+  return '<tr class="'+(r.id===winner.id?"best-row":"")+'"><td>'+(index+1)+'</td><td>'+esc(r.provider)+(r.id===winner.id?" ★":"")+'</td><td>'+range+'</td><td>₹'+r.fare+'</td><td>'+(r.pickup_eta_minutes===null?"—":r.pickup_eta_minutes+" min")+'</td><td>'+esc(source)+'</td><td>'+esc(confidence)+'</td><td>'+community+'</td></tr>';
  }).join("");
  var reasons=result.reasons.map(function(x){return '<span class="reason-chip">'+esc(x)+'</span>'}).join("");
  var warnings=result.usedEta?"Pickup ETAs were supplied for multiple providers; both fare and pickup time affect ranking.":"Pickup ETA data is missing or incomplete, so ranking is price-led.";
  $("#result-source").textContent="SMART RIDE FARE INTELLIGENCE";
- $("#recommendation-card").innerHTML='<article class="recommendation-card"><small>TOP MATCH · LOCAL FARE MODEL</small><h3>'+esc(winner.provider)+' · ₹'+winner.fare+'</h3><p>'+esc(result.usedEta?"Price and pickup ETA were considered.":"Pickup times were not available for a full time comparison.")+'</p>'+reasons+'</article><div class="table-wrap"><table class="comparison-table"><thead><tr><th>RANK</th><th>PROVIDER</th><th>PREDICTED RANGE</th><th>PRICE USED</th><th>PICKUP ETA</th><th>BASIS</th><th>CONFIDENCE</th></tr></thead><tbody>'+rows+'</tbody></table></div><p class="disclaimer">'+esc(warnings)+'</p><p class="disclaimer">Predictions are not live app quotes. Bike and car starting anchors use published Uber Hyderabad averages as broad market references, not Ola/Rapido tariffs. Auto uses the Telangana notified meter tariff as a reference, not a guaranteed app fare. Provider multipliers improve only from verified quotes saved on this browser.</p><p class="disclaimer">Route time is a generic OpenStreetMap/OSRM estimate, not live traffic or provider ETA. Confirm the displayed fare and ride availability with the provider.</p>';
+ $("#recommendation-card").innerHTML='<article class="recommendation-card"><small>TOP MATCH · LOCAL FARE MODEL</small><h3>'+esc(winner.provider)+' · ₹'+winner.fare+'</h3><p>'+esc(result.usedEta?"Price and pickup ETA were considered.":"Pickup times were not available for a full time comparison.")+'</p>'+reasons+'</article><div class="table-wrap"><table class="comparison-table"><thead><tr><th>RANK</th><th>PROVIDER</th><th>PREDICTED RANGE</th><th>PRICE USED</th><th>PICKUP ETA</th><th>BASIS</th><th>CONFIDENCE</th><th>COMMUNITY CONFIRMATIONS</th></tr></thead><tbody>'+rows+'</tbody></table></div><p class="disclaimer">'+esc(warnings)+'</p><p class="disclaimer">Predictions are not live app quotes. Bike and car starting anchors use published Uber Hyderabad averages as broad market references, not Ola/Rapido tariffs. Auto uses the Telangana notified meter tariff as a reference, not a guaranteed app fare. Provider multipliers improve only from verified quotes saved on this browser.</p><p class="disclaimer">Route time is a generic OpenStreetMap/OSRM estimate, not live traffic or provider ETA. Confirm the displayed fare and ride availability with the provider.</p>';
  $("#results-section").classList.remove("hidden");
+ initCommunityConfirmations();
  localStorage.setItem(STORE.history,JSON.stringify([{from:payload.pickup,to:payload.destination,provider:winner.provider,fare:winner.observedFare||winner.fare}].concat(getHistory()).slice(0,8)));
  renderHistory();$("#results-section").scrollIntoView({behavior:"smooth",block:"start"});
 }
