@@ -38,3 +38,14 @@ The comparison and AI request layers are separate in `app.js`, so provider-speci
 - `smartride.history.v1`: recent comparison history
 
 Use the browser's site-data controls to clear all locally stored SmartRide data.
+
+
+## Route estimates (prototype)
+
+- The user explicitly clicks **Calculate real route**; the app geocodes each location with the public OpenStreetMap Nominatim service and requests a driving route from the public OSRM demo server.
+- The route result supplies road distance and a generic driving-time estimate. It is **not** live traffic, pickup ETA, or a provider quote.
+- Users still enter the fare and pickup ETA displayed in Uber, Ola, or Rapido. SmartRide does not scrape those apps or invent prices.
+- Location lookup is request-based, not autocomplete, and cached in the browser. Public Nominatim is limited to one request per second for the entire app, requires attribution, and is intended for moderate user-triggered use. The OSRM demo server is best-effort and not a production SLA. For a public launch, move to a service you operate or a provider whose terms fit the app.
+- Attribution: © OpenStreetMap contributors; routing by OSRM.
+
+**GitHub Actions secret note:** `SMART_RIDE_AI_KEY` is not automatically available to GitHub Pages browser code. This static app currently uses the personal key entered in Settings and stores it in that browser's local storage. A server-side proxy is required to use a GitHub Actions secret without exposing it to visitors.
