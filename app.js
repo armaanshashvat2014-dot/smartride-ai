@@ -54,7 +54,7 @@ function localRank(rides,priority,budget){
  var ranked=rides.map(function(r){
   var fareScore=maxFare===minFare?1:1-(r.fare-minFare)/(maxFare-minFare);
   var etaScore=maxEta===minEta?1:1-(r.pickup_eta_minutes-minEta)/(maxEta-minEta);
-  var budgetPenalty=budget&&r.fare>budget?.35:0;
+  var budgetPenalty=(budget&&r.fare>budget)?0.35:0;
   var score=weights.fare*fareScore+weights.eta*etaScore-budgetPenalty;
   return Object.assign({},r,{score:score,fareScore:fareScore,etaScore:etaScore,overBudget:!!(budget&&r.fare>budget)});
  }).sort(function(a,b){return b.score-a.score});
