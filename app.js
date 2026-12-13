@@ -1,29 +1,23 @@
-var STORE={key:"smartride.aiKey",history:"smartride.history.v1",endpoint:"smartride.endpoint"};
-var DEFAULT_ENDPOINT="https://complex-buddy-ai.lovable.app/functions/v1/public-ai-api";
-function $(s,r){return (r||document).querySelector(s)} function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
-function notify(m){var e=$("#toast");e.textContent=m;e.classList.add("show");clearTimeout(notify.t);notify.t=setTimeout(function(){e.classList.remove("show")},3000)}
+var STORE={history:"smartride.history.v1",geo:"smartride.geocode.v1"};
+var currentRoute=null,lastGeoRequest=0;
+function $(s,r){return (r||document).querySelector(s)}
+function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))}
+function notify(m){var e=$("#toast");e.textContent=m;e.classList.add("show");clearTimeout(notify.t);notify.t=setTimeout(function(){e.classList.remove("show")},3500)}
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function getHistory(){try{var x=JSON.parse(localStorage.getItem(STORE.history)||"[]");return Array.isArray(x)?x:[]}catch(e){return []}}
 function renderHistory(){var h=getHistory();$("#history-panel").classList.toggle("hidden",!h.length);$("#history-list").innerHTML=h.map(function(x){return '<span class="history-item">'+esc(x.from)+' → '+esc(x.to)+' · '+esc(x.provider)+' · ₹'+esc(x.fare)+'</span>'}).join("")}
-function readRides(){return $$(".ride-entry").map(function(c,i){var f=$(".fare-input",c).value,p=$(".pickup-input",c).value,d=$(".duration-input",c).value;if(!f&&!p&&!d)return null;if(!(Number(f)>0)||p===""||Number(p)<0||d===""||!(Number(d)>0))throw Error("Complete fare, pickup ETA and trip time for "+c.dataset.provider+".");return{id:"ride-"+i,provider:c.dataset.provider,fare:Number(f),pickup_eta_minutes:Number(p),trip_duration_minutes:Number(d),ride_type:$(".type-input",c).value.trim()||"Not specified"}}).filter(Boolean)}
-function localRank(rides,priority,budget){var keys=["fare","pickup_eta_minutes","trip_duration_minutes"],ranges=keys.map(function(k){var a=rides.map(function(r){return r[k]});return[Math.min.apply(null,a),Math.max.apply(null,a)]}),w=priority==="cheapest"?[.7,.2,.1]:priority==="fastest"?[.15,.4,.45]:[.45,.3,.25];var ranked=rides.map(function(r){var score=keys.reduce(function(s,k,i){return s+w[i]*(ranges[i][0]===ranges[i][1]?1:1-(r[k]-ranges[i][0])/(ranges[i][1]-ranges[i][0]))},0)-(budget&&r.fare>budget?0.25:0);return Object.assign({},r,{score:score})}).sort(function(a,b){return b.score-a.score});return{source:"local",recommended_ride_id:ranked[0].id,summary:ranked[0].provider+" is the strongest match for your selected priority.",reasons:["Fare: ₹"+ranked[0].fare,ranked[0].pickup_eta_minutes+" min pickup",ranked[0].trip_duration_minutes+" min journey"]}}
-function parseJSON(s){s=String(s||"").replace(/^\s*```(?:json)?/i,"").replace(/```\s*$/,"").trim();try{return JSON.parse(s)}catch(e){}var a=s.indexOf("{"),b=s.lastIndexOf("}");if(a>=0&&b>a)return JSON.parse(s.slice(a,b+1));throw Error("AI response was not valid JSON. Please retry.")}
-async function askAI(payload){var key=localStorage.getItem(STORE.key);if(!key)return localRank(payload.rides,payload.priority,payload.budget);var endpoint=localStorage.getItem(STORE.endpoint)||DEFAULT_ENDPOINT;var system='You are SmartRide AI, an Indian ride comparison assistant. Analyse only user-provided provider estimates and the supplied OpenStreetMap route. Never claim live access to Uber, Ola, Rapido, GPS, traffic or booking. Never invent provider fares. Treat route duration as a generic routing estimate, not live traffic or provider ETA. Consider fare, pickup ETA, route duration, ride type, budget and priority. Return ONLY JSON: {"recommended_ride_id":"input ride id","summary":"brief explanation","reasons":["reason"],"cautions":["optional caution"]}. Include all rides unchanged.';var res=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},body:JSON.stringify({model:"google/gemini-3-flash-preview",messages:[{role:"system",content:system},{role:"user",content:JSON.stringify(payload)}]})});var data=await res.json().catch(function(){return {}});if(!res.ok)throw Error(data.error||"AI request failed ("+res.status+"). Check your key and endpoint.");var content=data.choices&&data.choices[0]&&data.choices[0].message&&data.choices[0].message.content;if(!content)throw Error("AI provider returned no message.");var out=parseJSON(content);if(!payload.rides.some(function(r){return r.id===out.recommended_ride_id}))throw Error("AI returned an unknown ride. Retry.");out.source="ai";return out}
-function showResult(result,payload){var winner=payload.rides.filter(function(r){return r.id===result.recommended_ride_id})[0]||payload.rides[0];var reasons=(result.reasons||[]).slice(0,4).map(function(x){return '<span class="reason-chip">'+esc(x)+'</span>'}).join("");var cautions=(result.cautions||[]).slice(0,3).map(function(x){return '<p class="caution">⚠ '+esc(x)+'</p>'}).join("");var rows=payload.rides.map(function(r){return '<tr class="'+(r.id===winner.id?"best-row":"")+'"><td>'+esc(r.provider)+(r.id===winner.id?" ★":"")+'</td><td>₹'+r.fare+'</td><td>'+r.pickup_eta_minutes+' min</td><td>'+r.trip_duration_minutes+' min</td><td>'+esc(r.ride_type)+'</td></tr>'}).join("");$("#result-source").textContent=result.source==="ai"?"✦ ANALYSED BY YOUR AI":"LOCAL COMPARISON";$("#recommendation-card").innerHTML='<article class="recommendation-card"><small>'+(result.source==="ai"?"SMART AI PICK":"BEST MATCH")+'</small><h3>'+esc(winner.provider)+' · ₹'+winner.fare+'</h3><p>'+esc(result.summary||"This option best matches your preferences.")+'</p>'+reasons+cautions+'</article><div class="table-wrap"><table class="comparison-table"><thead><tr><th>PROVIDER</th><th>FARE</th><th>PICKUP</th><th>ROUTE TIME</th><th>RIDE TYPE</th></tr></thead><tbody>'+rows+'</tbody></table></div><p class="disclaimer">Fares and pickup ETAs are entered from provider apps. Route time is an OpenStreetMap/OSRM estimate, not live traffic or a provider ETA. Verify details in the provider app.</p>';$("#results-section").classList.remove("hidden");localStorage.setItem(STORE.history,JSON.stringify([{from:payload.pickup,to:payload.destination,provider:winner.provider,fare:winner.fare}].concat(getHistory()).slice(0,8)));renderHistory();$("#results-section").scrollIntoView({behavior:"smooth",block:"start"})}
-$("#compare-form").addEventListener("submit",async function(e){e.preventDefault();var rides;try{rides=readRides()}catch(err){notify(err.message);return}if(!rides.length){notify("Enter at least one ride estimate or try sample data.");return}var payload={pickup:$("#pickup").value.trim(),destination:$("#destination").value.trim(),budget:$("#budget").value?Number($("#budget").value):null,priority:$("#priority").value,route:currentRoute,rides:rides},btn=$("#compare-button");btn.disabled=true;btn.textContent="Analysing options…";try{var result=await askAI(payload);showResult(result,payload);notify(result.source==="ai"?"Your AI compared the rides.":"Local comparison ready. Add your AI key in Settings for AI analysis.")}catch(err){notify(err.message||"Could not compare rides.")}finally{btn.disabled=false;btn.textContent="Find my best ride"}});
-var currentRoute=null,lastGeoRequest=0;
 function wait(ms){return new Promise(function(resolve){setTimeout(resolve,ms)})}
 async function geocode(query){
- var cache={};try{cache=JSON.parse(localStorage.getItem("smartride.geocode.v1")||"{}")}catch(e){}
+ var cache={};try{cache=JSON.parse(localStorage.getItem(STORE.geo)||"{}")}catch(e){}
  var key=query.trim().toLowerCase();if(cache[key])return cache[key];
  var delay=Math.max(0,1100-(Date.now()-lastGeoRequest));if(delay)await wait(delay);
  lastGeoRequest=Date.now();
  var url="https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=in&q="+encodeURIComponent(query);
  var response=await fetch(url,{headers:{"Accept":"application/json"}});
- if(!response.ok)throw Error("OpenStreetMap location search unavailable ("+response.status+"). Try later.");
- var data=await response.json();if(!data.length)throw Error("Location not found: "+query);
+ if(!response.ok)throw Error("OpenStreetMap location search unavailable ("+response.status+"). Try again later.");
+ var data=await response.json();if(!data.length)throw Error('Could not find "'+query+'". Try a nearby public landmark.');
  var place={lat:Number(data[0].lat),lon:Number(data[0].lon)};
- cache[key]=place;try{localStorage.setItem("smartride.geocode.v1",JSON.stringify(cache))}catch(e){}
+ cache[key]=place;try{localStorage.setItem(STORE.geo,JSON.stringify(cache))}catch(e){}
  return place;
 }
 async function calculateRoute(){
@@ -38,14 +32,61 @@ async function calculateRoute(){
   var data=await response.json();if(data.code!=="Ok"||!data.routes||!data.routes.length)throw Error("No drivable route found. Check the locations.");
   var route=data.routes[0],km=Math.round(route.distance/100)/10,mins=Math.max(1,Math.round(route.duration/60));
   currentRoute={distance_km:km,duration_minutes:mins,source:"OpenStreetMap + OSRM"};
-  $$(".ride-entry").forEach(function(card){$(".duration-input",card).value=mins});
-  $("#route-status").textContent=km+" km road distance · about "+mins+" min driving (route estimate)";
-  $("#route-status").classList.add("route-ready");notify("Route calculated. Enter actual app fares and pickup ETAs.");
+  $$(".duration-input").forEach(function(input){input.value=mins});
+  $("#route-status").textContent=km+" km road distance · about "+mins+" min estimated driving time";
+  $("#route-status").classList.add("route-ready");
+  notify("Route calculated. Enter the fares and pickup ETAs shown by the providers.");
  }finally{$("#route-button").disabled=false;$("#route-button").textContent="↗ Calculate real route"}
 }
+function readRides(){
+ if(!currentRoute)throw Error("Calculate the route before comparing quotes.");
+ return $$(".ride-entry").map(function(card,i){
+  var fare=$(".fare-input",card).value,eta=$(".pickup-input",card).value,type=$(".type-input",card).value.trim();
+  if(!fare&&!eta&&!type)return null;
+  if(!(Number(fare)>0)||eta===""||!(Number(eta)>=0))throw Error("Enter a valid fare and pickup ETA for "+card.dataset.provider+".");
+  return{id:"ride-"+i,provider:card.dataset.provider,fare:Number(fare),pickup_eta_minutes:Number(eta),trip_duration_minutes:currentRoute.duration_minutes,ride_type:type||"Not specified"};
+ }).filter(Boolean);
+}
+function localRank(rides,priority,budget){
+ var fares=rides.map(function(r){return r.fare}),etas=rides.map(function(r){return r.pickup_eta_minutes});
+ var minFare=Math.min.apply(null,fares),maxFare=Math.max.apply(null,fares),minEta=Math.min.apply(null,etas),maxEta=Math.max.apply(null,etas);
+ var weights=priority==="cheapest"?{fare:.85,eta:.15}:priority==="fastest"?{fare:.2,eta:.8}:{fare:.65,eta:.35};
+ var ranked=rides.map(function(r){
+  var fareScore=maxFare===minFare?1:1-(r.fare-minFare)/(maxFare-minFare);
+  var etaScore=maxEta===minEta?1:1-(r.pickup_eta_minutes-minEta)/(maxEta-minEta);
+  var budgetPenalty=budget&&r.fare>budget?.35:0;
+  var score=weights.fare*fareScore+weights.eta*etaScore-budgetPenalty;
+  return Object.assign({},r,{score:score,fareScore:fareScore,etaScore:etaScore,overBudget:!!(budget&&r.fare>budget)});
+ }).sort(function(a,b){return b.score-a.score});
+ var best=ranked[0],reasons=["Fare: ₹"+best.fare,best.pickup_eta_minutes+" min pickup ETA",best.overBudget?"Above your ₹"+budget+" budget":"Within your budget"];
+ if(priority==="fastest")reasons[0]="Pickup time is weighted most heavily";
+ return{recommended_ride_id:best.id,ranked:ranked,summary:best.provider+" ranks highest for your "+(priority==="fastest"?"fastest pickup":priority==="cheapest"?"lowest-cost":"best-value")+" preference based on the quotes entered.",reasons:reasons};
+}
+function showResult(result,payload){
+ var winner=payload.rides.filter(function(r){return r.id===result.recommended_ride_id})[0]||payload.rides[0];
+ var rows=result.ranked.map(function(r,index){
+  return '<tr class="'+(r.id===winner.id?"best-row":"")+'"><td>'+(index+1)+'</td><td>'+esc(r.provider)+(r.id===winner.id?" ★":"")+'</td><td>₹'+r.fare+'</td><td>'+r.pickup_eta_minutes+' min</td><td>'+r.trip_duration_minutes+' min</td><td>'+esc(r.ride_type)+'</td></tr>';
+ }).join("");
+ var reasons=result.reasons.map(function(x){return '<span class="reason-chip">'+esc(x)+'</span>'}).join("");
+ $("#result-source").textContent="SMART RIDE DECISION ENGINE";
+ $("#recommendation-card").innerHTML='<article class="recommendation-card"><small>SMART PICK · LOCAL SCORE</small><h3>'+esc(winner.provider)+' · ₹'+winner.fare+'</h3><p>'+esc(result.summary)+'</p>'+reasons+'</article><div class="table-wrap"><table class="comparison-table"><thead><tr><th>RANK</th><th>PROVIDER</th><th>FARE</th><th>PICKUP ETA</th><th>ROUTE TIME</th><th>RIDE TYPE</th></tr></thead><tbody>'+rows+'</tbody></table></div><p class="disclaimer">Decision based only on the fares and pickup ETAs entered here. SmartRide does not sign in to provider accounts or read their private screens. Route time is a general OpenStreetMap/OSRM estimate, not live traffic or a provider ETA. Verify availability and final price with the provider.</p><p class="disclaimer">Location and route services: © OpenStreetMap contributors; routing by OSRM.</p>';
+ $("#results-section").classList.remove("hidden");
+ localStorage.setItem(STORE.history,JSON.stringify([{from:payload.pickup,to:payload.destination,provider:winner.provider,fare:winner.fare}].concat(getHistory()).slice(0,8)));
+ renderHistory();$("#results-section").scrollIntoView({behavior:"smooth",block:"start"});
+}
 $("#route-button").addEventListener("click",async function(){try{await calculateRoute()}catch(err){$("#route-status").textContent=err.message;notify(err.message)}});
-
-$("#settings-open").addEventListener("click",function(){$("#ai-endpoint").value=localStorage.getItem(STORE.endpoint)||DEFAULT_ENDPOINT;$("#ai-key").value=localStorage.getItem(STORE.key)||"";$("#settings-dialog").showModal()});
-$("#save-settings").addEventListener("click",function(){var endpoint=$("#ai-endpoint").value.trim(),key=$("#ai-key").value.trim();if(endpoint.indexOf("https://")!==0){notify("Enter a valid HTTPS endpoint.");return}if(key&&key.indexOf("mle_")!==0){notify("This API expects a key beginning with mle_.");return}localStorage.setItem(STORE.endpoint,endpoint);if(key)localStorage.setItem(STORE.key,key);else localStorage.removeItem(STORE.key);$("#settings-dialog").close();notify(key?"AI settings saved in this browser.":"Endpoint saved. Add your key to enable AI.")});
-$("#clear-history").addEventListener("click",function(){localStorage.removeItem(STORE.history);renderHistory();notify("Local history cleared.")});renderHistory();
-["#pickup","#destination"].forEach(function(selector){$(selector).addEventListener("change",function(){currentRoute=null;$(".duration-input").forEach(function(input){input.value="";});$("#route-status").textContent="Locations changed. Calculate the route again.";$("#route-status").classList.remove("route-ready");});});
+$("#compare-form").addEventListener("submit",function(e){
+ e.preventDefault();var rides;
+ try{rides=readRides()}catch(err){notify(err.message);return}
+ if(!rides.length){notify("Enter at least one provider fare and pickup ETA.");return}
+ var payload={pickup:$("#pickup").value.trim(),destination:$("#destination").value.trim(),budget:$("#budget").value?Number($("#budget").value):null,priority:$("#priority").value,route:currentRoute,rides:rides};
+ var btn=$("#compare-button");btn.disabled=true;btn.textContent="Comparing quotes…";
+ try{showResult(localRank(rides,payload.priority,payload.budget),payload);notify("SmartRide comparison ready.")}catch(err){notify(err.message||"Could not compare quotes.")}finally{btn.disabled=false;btn.textContent="Find my best ride";}
+});
+$("#clear-history").addEventListener("click",function(){localStorage.removeItem(STORE.history);renderHistory();notify("Local history cleared.")});
+["#pickup","#destination"].forEach(function(selector){$(selector).addEventListener("change",function(){
+ currentRoute=null;$$(".duration-input").forEach(function(input){input.value=""});
+ $("#route-status").textContent="Locations changed. Calculate the route again.";
+ $("#route-status").classList.remove("route-ready");
+});});
+renderHistory();
