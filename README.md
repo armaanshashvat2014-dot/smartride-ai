@@ -15,7 +15,7 @@ A static ride-quote comparison app hosted on GitHub Pages.
 
 SmartRide cannot sign in to Uber, Ola, or Rapido accounts, inspect private account screens, or automatically read fares from other apps. Provider deep links are not equivalent to account-data APIs. Uber's official documentation says deep links do not fetch fare estimates; estimate access requires an API integration. Ola's documented deep links are intended for approved affiliates and include partner attribution parameters. No public Rapido consumer fare-estimate API is documented in this app.
 
-Do not store provider passwords, OTPs, session cookies, or account tokens in SmartRide. Use provider apps directly and only have an eligible account holder check and enter quotes. Rapido's customer terms state that account registration requires the user to be 18 or older.
+Do not store provider passwords, OTPs, session cookies, or account tokens in SmartRide. Use provider apps directly and have an eligible adult account holder check and enter quotes. Rapido's customer terms state that account registration requires the user to be 18 or older.
 
 ## Route services
 
