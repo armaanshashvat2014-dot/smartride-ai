@@ -1,51 +1,41 @@
 # SmartRide AI
 
-A static, local-first ride comparison app for Uber, Ola and Rapido. Hosted on GitHub Pages.
+A static ride-quote comparison app hosted on GitHub Pages.
 
-## Current MVP
+## Current version
 
-- Compare ride estimates entered by the user.
-- Choose a priority: balanced value, cheapest, or fastest.
-- Ask the user's OpenAI-compatible AI endpoint for a recommendation.
-- Save the personal `mle_` key, endpoint and recent comparisons in browser localStorage.
-- Fall back to transparent local scoring when no AI key is configured.
-- No Firebase, database, account system or server-side key storage.
+- Enter pickup and destination.
+- Calculate a general road route using OpenStreetMap geocoding and OSRM routing.
+- Enter fares and pickup ETAs checked by an eligible account holder in the provider apps.
+- Rank the entered quotes locally using a transparent scoring model.
+- Save recent comparisons and cached location lookups in browser localStorage.
+- No AI API key, Settings panel, account sign-in, Firebase, or database.
 
-## Deploy
+## What it cannot do
 
-Enable GitHub Pages for the `main` branch, root folder. The app is static.
+SmartRide cannot sign in to Uber, Ola, or Rapido accounts, inspect private account screens, or automatically read fares from other apps. Provider deep links are not equivalent to account-data APIs. Uber's official documentation says deep links do not fetch fare estimates; estimate access requires an API integration. Ola's documented deep links are intended for approved affiliates and include partner attribution parameters. No public Rapido consumer fare-estimate API is documented in this app.
 
-## Configure your AI
+Do not store provider passwords, OTPs, session cookies, or account tokens in SmartRide. Use provider apps directly and only have an eligible account holder check and enter quotes. Rapido's customer terms state that account registration requires the user to be 18 or older.
 
-Open **Settings** in the app. The default endpoint is:
+## Route services
 
-`https://complex-buddy-ai.lovable.app/functions/v1/public-ai-api`
+The app uses user-triggered OpenStreetMap Nominatim searches and the public OSRM demo routing service. Route time is a generic driving estimate, not live traffic or a provider pickup ETA. The public services are rate-limited / best-effort and are not a production SLA. For a public launch, use a properly licensed and managed routing service.
 
-Paste your personal `mle_` key and save. The browser sends it as `Authorization: Bearer <key>` and sends an OpenAI-compatible chat-completions request.
+Attribution: © OpenStreetMap contributors; routing by OSRM.
 
-**Key safety:** the key is stored in localStorage on that browser and is visible to anyone who can access the browser profile or developer tools. Do not save it on a shared/public computer. For a public multi-user launch, put AI calls behind a backend that authenticates users and protects keys; never ship a shared secret in frontend code.
+## Decision scoring
 
-## Data and provider integrations
+The local decision engine compares only the entered fare and pickup ETA:
+- Balanced: 65% fare, 35% pickup ETA.
+- Cheapest: 85% fare, 15% pickup ETA.
+- Fastest pickup: 20% fare, 80% pickup ETA.
+- A quote above the optional budget receives a score penalty.
 
-Ride estimates are manually entered in this MVP. SmartRide does not sign into, scrape, or read Uber/Ola/Rapido accounts, and does not fetch live fares or book rides. Use official partner APIs and explicit user authorization if/when those integrations become available.
-
-The comparison and AI request layers are separate in `app.js`, so provider-specific estimate adapters and additional AI-compatible endpoints can be added without changing the comparison UI.
+Because the OpenStreetMap route-time estimate is shared across the providers, it is shown for context and is not used to rank one provider above another.
 
 ## Local data
 
-- `smartride.aiKey`: personal AI key
-- `smartride.endpoint`: AI endpoint
-- `smartride.history.v1`: recent comparison history
+- `smartride.history.v1`: recent comparisons.
+- `smartride.geocode.v1`: cached location coordinates.
 
-Use the browser's site-data controls to clear all locally stored SmartRide data.
-
-
-## Route estimates (prototype)
-
-- The user explicitly clicks **Calculate real route**; the app geocodes each location with the public OpenStreetMap Nominatim service and requests a driving route from the public OSRM demo server.
-- The route result supplies road distance and a generic driving-time estimate. It is **not** live traffic, pickup ETA, or a provider quote.
-- Users still enter the fare and pickup ETA displayed in Uber, Ola, or Rapido. SmartRide does not scrape those apps or invent prices.
-- Location lookup is request-based, not autocomplete, and cached in the browser. Public Nominatim is limited to one request per second for the entire app, requires attribution, and is intended for moderate user-triggered use. The OSRM demo server is best-effort and not a production SLA. For a public launch, move to a service you operate or a provider whose terms fit the app.
-- Attribution: © OpenStreetMap contributors; routing by OSRM.
-
-**GitHub Actions secret note:** `SMART_RIDE_AI_KEY` is not automatically available to GitHub Pages browser code. This static app currently uses the personal key entered in Settings and stores it in that browser's local storage. A server-side proxy is required to use a GitHub Actions secret without exposing it to visitors.
+The old browser AI key and endpoint settings have been removed from the app code. The GitHub Actions secret `SMART_RIDE_AI_KEY`, if still present, is not used by GitHub Pages; remove it manually from repository Settings → Secrets and variables → Actions when convenient.
