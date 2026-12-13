@@ -69,7 +69,7 @@ function predictionFor(provider,vehicle,city,route){
   base={source:"Your saved local observations",margin:.30};
  }
  var mid=anchor*learned.factor;
- var margin=Math.max(base.margin,learned.margin);
+ var margin=learned.count>0?learned.margin:base.margin;
  var low=Math.max(1,Math.round(mid*(1-margin)));
  var high=Math.max(low,Math.ceil(mid*(1+margin)));
  var confidence=learned.count===0?"Public reference only · low confidence":learned.count<3?learned.count+" local quote(s) · very low confidence":learned.count<8?learned.count+" local quotes · learning":learned.count<15?learned.count+" local quotes · improving":learned.count+" local quotes · calibrated on this browser";
